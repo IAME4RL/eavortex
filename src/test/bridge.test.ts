@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MIN_TRADES_PER_SIGNAL, deliverySlots, drawdownBreached, formatSignalLine, holdReason, reportTransition, signalTradeCount, volumeAllowed } from "@/lib/bridge";
+import { MIN_TRADES_PER_SIGNAL, MT5_DELIVERY_RETRY_MAX_AGE_MS, MT5_DELIVERY_RETRY_MS, deliveryRetryBefore, deliveryRetryExpiresBefore, deliverySlots, drawdownBreached, formatSignalLine, holdReason, reportTransition, signalTradeCount, volumeAllowed } from "@/lib/bridge";
 
 describe("MT5 queued-order bridge", () => {
   const input = { status: "running" as const, mode: "demo" as const, liveConfirmed: false, terminalType: "demo" as const, terminalLogin: "12345", accountLogin: "12345", openTrades: 0, maxOpenTrades: 3 };
@@ -51,6 +51,18 @@ describe("MT5 queued-order bridge", () => {
     expect(reportTransition("filled", "rejected")).toBe("reject");
   });
 });
+
+describe("MT5 timed-out signal recovery", () => {
+  it("retries unacknowledged delivery after 45 seconds", () => {
+    expect(MT5_DELIVERY_RETRY_MS).toBe(45_000);
+    expect(deliveryRetryBefore(Date.parse("2026-11-25T02:00:00.000Z"))).toBe("2026-11-25T01:59:15.000Z");
+  });
+  it("stops re-offering a timed-out market order after two minutes", () => {
+    expect(MT5_DELIVERY_RETRY_MAX_AGE_MS).toBe(120_000);
+    expect(deliveryRetryExpiresBefore(Date.parse("2026-11-25T02:00:00.000Z"))).toBe("2026-11-25T01:58:00.000Z");
+  });
+});
+
 describe("startBlockers strategy validation", () => {
   const base = {
     hasToken: true, lastHeartbeat: new Date().toISOString(), now: Date.now(), mode: "demo" as const, liveConfirmed: false,

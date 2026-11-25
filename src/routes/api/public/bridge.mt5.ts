@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import {
   closedProfitSince, deliverySlots, drawdownBreached, floatingProfitOf, formatConfigLine, formatSignalLine, holdReason, reportTransition, sha256Hex, signalTradeCount, volumeAllowed,
-  MIN_TRADES_PER_SIGNAL, type BotStatus, type TradingMode,
+  MIN_TRADES_PER_SIGNAL, deliveryRetryBefore, deliveryRetryExpiresBefore, type BotStatus, type TradingMode,
 } from "@/lib/bridge";
 import type { Database } from "@/integrations/supabase/types";
 import { decide, parseBars, type StrategySetting } from "@/lib/strategy";
@@ -151,16 +151,30 @@ export const Route = createFileRoute("/api/public/bridge/mt5")({
                 }
               }
             }
-            const { data: queued } = await supabaseAdmin.from("trade_signals").select("*")
-              .eq("bot_id", bot.id).in("status", ["queued", "pending"]).order("created_at").limit(deliverySlots(h.open, bot.max_open_trades));
-            for (const s of queued ?? []) {
+            const slots = deliverySlots(h.open, bot.max_open_trades);
+            const retryNow = Date.now();
+            const retryBefore = deliveryRetryBefore(retryNow);
+            const retryExpiresBefore = deliveryRetryExpiresBefore(retryNow);
+            const [{ data: queued }, { data: timedOut }] = await Promise.all([
+              supabaseAdmin.from("trade_signals").select("*")
+                .eq("bot_id", bot.id).in("status", ["queued", "pending"]).order("created_at").limit(slots),
+              supabaseAdmin.from("trade_signals").select("*")
+                .eq("bot_id", bot.id).eq("status", "sent").lt("sent_at", retryBefore)
+                .gt("created_at", retryExpiresBefore).order("created_at").limit(slots),
+            ]);
+            const candidates = [...(queued ?? []), ...(timedOut ?? [])]
+              .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+              .slice(0, slots);
+            for (const s of candidates) {
               if (!volumeAllowed(Number(s.volume), Number(bot.max_lot))) {
                 await supabaseAdmin.from("trade_signals").update({ status: "rejected", error: "Volume exceeds bot max lot" }).eq("id", s.id);
                 continue;
               }
 
-              const { data: claimed } = await supabaseAdmin.from("trade_signals")
-                .update({ status: "sent", sent_at: now }).eq("id", s.id).in("status", ["queued", "pending"]).select("id");
+              const claim = supabaseAdmin.from("trade_signals").update({ status: "sent", sent_at: now }).eq("id", s.id);
+              const { data: claimed } = s.status === "sent"
+                ? await claim.eq("status", "sent").lt("sent_at", retryBefore).select("id")
+                : await claim.in("status", ["queued", "pending"]).select("id");
               if (claimed?.length) lines.push(formatSignalLine({ id: s.id, symbol: s.symbol, side: s.side as "buy" | "sell", volume: Number(s.volume), stop_loss: s.stop_loss, take_profit: s.take_profit }));
             }
           }

@@ -138,6 +138,17 @@ export async function sha256Hex(value: string): Promise<string> {
 /** Terminal counts as online if it checked in within this window. */
 export const HEARTBEAT_ONLINE_MS = 90_000;
 
+/** Re-offer a sent signal after the terminal's request timeout plus a short reconnect margin. */
+export const MT5_DELIVERY_RETRY_MS = 45_000;
+/** Do not re-offer a potentially stale market order after the terminal has been offline too long. */
+export const MT5_DELIVERY_RETRY_MAX_AGE_MS = 120_000;
+export function deliveryRetryBefore(now: number): string {
+  return new Date(now - MT5_DELIVERY_RETRY_MS).toISOString();
+}
+export function deliveryRetryExpiresBefore(now: number): string {
+  return new Date(now - MT5_DELIVERY_RETRY_MAX_AGE_MS).toISOString();
+}
+
 export type ExecutionReport = "filled" | "rejected" | "closed";
 
 /** Retries acknowledge the same result without regressing a later terminal state. */

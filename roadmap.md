@@ -32,6 +32,7 @@
 
 ## MT5 Bridge download
 - [x] MT5 bridge EA + dashboard controls (start/stop, live mode, emergency close, strategies)
+- [x] Extend terminal request timeout and safely re-offer unacknowledged sent signals within a short freshness window
 - [ ] Verify the download and bridge protocol tests; MT5 compilation and demo execution require a Windows MT5 terminal.
 
 ## Product tiers (planned with user)

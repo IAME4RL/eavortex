@@ -25,7 +25,7 @@ input double MaxDailyLoss = 50.0;         // terminal cap in account currency
 input int MaxSpreadPoints = 50;
 input int DeviationPoints = 10;
 input int PollSeconds = 5;
-input int RequestTimeoutMs = 10000;
+input int RequestTimeoutMs = 30000;
 input int StrategyBars = 120;
 input ulong MagicNumber = 26052201;
 
@@ -162,7 +162,11 @@ int Post(string body,string &response) {
    ResetLastError();
    int status=WebRequest("POST",BridgeURL,headers,RequestTimeoutMs,payload,result,responseHeaders);
    if(status==200) response=CharArrayToString(result,0,WHOLE_ARRAY,CP_UTF8);
-   else if(status==-1) PrintFormat("Bridge connection unavailable (MT5 error %d). Check internet and the WebRequest allow-list. No orders placed.",GetLastError());
+   else if(status==-1) {
+      int err=GetLastError();
+      if(err==5203) PrintFormat("Bridge request timed out after %d ms (MT5 error %d). Check internet and the WebRequest allow-list; uncertain orders are not retried.",RequestTimeoutMs,err);
+      else PrintFormat("Bridge connection unavailable (MT5 error %d). Check internet and the WebRequest allow-list; uncertain orders are not retried.",err);
+   }
    else if(status==401) Print("Bridge authentication failed (HTTP 401). Create a new token in the dashboard. No orders placed.");
    else PrintFormat("Bridge HTTP %d; no new orders executed from this response.",status);
    // Never log tokens, request headers, or response bodies.
