@@ -1,5 +1,11 @@
 import type { Bar, Side } from "./strategy";
 
+export const NEWS_RETRY_COOLDOWN_MS = 5 * 60_000;
+
+export function isNewsRetryDue(lastAttempt: number, now: number): boolean {
+  return now - lastAttempt >= NEWS_RETRY_COOLDOWN_MS;
+}
+
 /** Economic-calendar event from ForexFactory feed. */
 export interface NewsEvent {
   title: string;

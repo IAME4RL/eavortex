@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchBars } from "./marketdata";
-import { forecastBias, isRelevant, newsReaction, parseFeed, type NewsBias, type NewsEvent, type NewsReaction } from "./news";
+import { forecastBias, isNewsRetryDue, isRelevant, newsReaction, NEWS_RETRY_COOLDOWN_MS, parseFeed, type NewsBias, type NewsEvent, type NewsReaction } from "./news";
 
 // ForexFactory weekly calendar (real forecast + previous figures). It rate-limits (HTTP 429), so we download
 // it rarely and keep the copy: the file covers the whole week, so one good download lasts a long time.
@@ -16,7 +16,6 @@ type Stored = { at: number; events: NewsEvent[] };
 const KEY = "https://eavortexza.internal/news-calendar-ff-v2";
 const FRESH_MS = 60 * 60_000; // try to refresh after 1 hour
 const MAX_STALE_MS = 6 * 24 * 60 * 60_000; // keep using a saved copy for up to 6 days if refreshing is blocked
-const RETRY_MS = 5 * 60_000; // never retry the rate-limited feed more than once per 5 min per server instance
 let lastAttempt = 0;
 let memory: Stored | null = null; // per server instance
 
@@ -96,7 +95,7 @@ async function loadCalendar(): Promise<NewsEvent[] | null> {
   const saved = await readSaved();
   if (saved && now - saved.at < FRESH_MS) return saved.events;
 
-  if (now - lastAttempt > RETRY_MS) {
+  if (isNewsRetryDue(lastAttempt, now)) {
     lastAttempt = now;
     const failures: string[] = [];
     const events = await downloadFeed(failures);
@@ -125,7 +124,7 @@ export const getNewsSignals = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const events = await loadCalendar();
     if (!events) {
-      return { ok: false as const, instrument: data.instrument, items: [] as NewsItem[], error: "calendar_unavailable", detail: lastFailure };
+      return { ok: false as const, instrument: data.instrument, items: [] as NewsItem[], error: "calendar_unavailable", retryAfterMs: NEWS_RETRY_COOLDOWN_MS };
     }
     const now = Date.now();
 

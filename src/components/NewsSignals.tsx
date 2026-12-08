@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { Link } from "@tanstack/react-router";
 import { Newspaper, ChevronRight, TrendingUp, TrendingDown, Clock, Flame, Calendar } from "lucide-react";
 import { getNewsSignals, type NewsItem } from "@/lib/news.functions";
+import { NEWS_RETRY_COOLDOWN_MS } from "@/lib/news";
 import { NeonCard, Pill, PwLabel } from "@/components/portal";
 
 function formatEventTime(t: number) {
@@ -139,9 +140,12 @@ export function NewsSignals({ instrument = "XAUUSD", limit, full = false }: { in
   const q = useQuery({
     queryKey: ["news-signals", instrument],
     queryFn: () => fn({ data: { instrument } }),
-    // 5-minute interval prevents 429 rate limiting; retry sooner if the calendar was unavailable
-    refetchInterval: (query) => (query.state.data && !query.state.data.ok ? 30_000 : 5 * 60_000),
-    staleTime: 60_000,
+    // Keep retries aligned with the server cooldown so an unavailable provider isn't hammered.
+    refetchInterval: NEWS_RETRY_COOLDOWN_MS,
+    staleTime: NEWS_RETRY_COOLDOWN_MS,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   const items = q.data?.ok ? q.data.items.slice(0, limit ?? 99) : [];
 
@@ -162,11 +166,7 @@ export function NewsSignals({ instrument = "XAUUSD", limit, full = false }: { in
       <div className="mt-3.5 space-y-3">
         {q.isLoading && <p className="text-xs text-muted-foreground">Loading news signals…</p>}
         {(q.isError || (q.data && !q.data.ok)) && (
-          <p className="text-xs text-muted-foreground">The economic calendar couldn't be loaded right now. It retries automatically, or pull down to refresh in a minute.
-            {q.data && !q.data.ok && "detail" in q.data && q.data.detail ? (
-              <span className="block mt-1 pw-mono text-[10px] opacity-70">Reason: {q.data.detail}</span>
-            ) : null}
-          </p>
+          <p className="text-xs text-muted-foreground">The economic calendar is temporarily unavailable. It will retry automatically in about five minutes.</p>
         )}
         {q.data?.ok && items.length === 0 && (
           <p className="text-xs text-muted-foreground">No upcoming high or medium impact events found for this market.</p>
