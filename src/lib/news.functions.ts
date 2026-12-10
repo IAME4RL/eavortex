@@ -4,17 +4,19 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { fetchBars } from "./marketdata";
 import { forecastBias, isNewsRetryDue, isRelevant, newsReaction, NEWS_RETRY_COOLDOWN_MS, parseFeed, type NewsBias, type NewsEvent, type NewsReaction } from "./news";
 
-// ForexFactory weekly calendar (real forecast + previous figures). It rate-limits (HTTP 429), so we download
-// it rarely and keep the copy: the file covers the whole week, so one good download lasts a long time.
-const FEED_URLS = ["https://nfs.faireconomy.media/ff_calendar_thisweek.json"];
+// Prefer the calendar endpoint built for trading-bot integrations; retain ForexFactory as a backup.
+const FEEDS = [
+  { url: "https://showmytrades.com/api/public/calendar/v1?impact=high%2Cmedium&days=7", source: "ShowMyTrades Economic Calendar" },
+  { url: "https://nfs.faireconomy.media/ff_calendar_thisweek.json", source: "ForexFactory Economic Calendar" },
+];
 
 // Why the last download attempt failed (shown on screen when no calendar is available).
 let lastFailure = "";
 
-type Stored = { at: number; events: NewsEvent[] };
+type Stored = { at: number; events: NewsEvent[]; source: string };
 
-const KEY = "https://eavortexza.internal/news-calendar-ff-v2";
-const FRESH_MS = 60 * 60_000; // try to refresh after 1 hour
+const KEY = "https://eavortexza.internal/news-calendar-v3";
+const FRESH_MS = 15 * 60_000; // align local refreshes with the primary feed's cache cadence
 const MAX_STALE_MS = 6 * 24 * 60 * 60_000; // keep using a saved copy for up to 6 days if refreshing is blocked
 let lastAttempt = 0;
 let memory: Stored | null = null; // per server instance
@@ -60,11 +62,11 @@ async function writeSaved(v: Stored): Promise<void> {
   }
 }
 
-async function downloadFeed(failures: string[]): Promise<NewsEvent[] | null> {
-  for (const url of FEED_URLS) {
-    const host = new URL(url).hostname.split(".")[0];
+async function downloadFeed(failures: string[]): Promise<{ events: NewsEvent[]; source: string } | null> {
+  for (const feed of FEEDS) {
+    const host = new URL(feed.url).hostname;
     try {
-      const res = await fetch(url, {
+      const res = await fetch(feed.url, {
         headers: {
           "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
           Accept: "application/json,text/plain,*/*",
@@ -81,7 +83,7 @@ async function downloadFeed(failures: string[]): Promise<NewsEvent[] | null> {
         failures.push(`${host}: empty or invalid feed`);
         continue;
       }
-      return parsed;
+      return { events: parsed, source: feed.source };
     } catch (err) {
       failures.push(`${host}: ${err instanceof Error ? err.name : "error"}`);
     }
@@ -89,27 +91,27 @@ async function downloadFeed(failures: string[]): Promise<NewsEvent[] | null> {
   return null;
 }
 
-/** Returns this week's calendar, or null when none can be loaded (never returns made-up events). */
-async function loadCalendar(): Promise<NewsEvent[] | null> {
+/** Returns the current calendar, or null when none can be loaded (never returns made-up events). */
+async function loadCalendar(): Promise<{ events: NewsEvent[]; source: string } | null> {
   const now = Date.now();
   const saved = await readSaved();
-  if (saved && now - saved.at < FRESH_MS) return saved.events;
+  if (saved && now - saved.at < FRESH_MS) return { events: saved.events, source: saved.source };
 
   if (isNewsRetryDue(lastAttempt, now)) {
     lastAttempt = now;
     const failures: string[] = [];
-    const events = await downloadFeed(failures);
-    if (events) {
-      await writeSaved({ at: now, events });
+    const downloaded = await downloadFeed(failures);
+    if (downloaded) {
+      await writeSaved({ at: now, ...downloaded });
       lastFailure = "";
-      return events;
+      return downloaded;
     }
     lastFailure = failures.join("; ");
     console.warn("Calendar download failed:", lastFailure);
   }
 
   // Refresh blocked or too soon: a saved copy (up to 6 days old) is still right for this week.
-  if (saved && now - saved.at < MAX_STALE_MS) return saved.events;
+  if (saved && now - saved.at < MAX_STALE_MS) return { events: saved.events, source: saved.source };
   return null;
 }
 
@@ -122,10 +124,11 @@ export const getNewsSignals = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ instrument: z.string().default("XAUUSD") }).parse(d ?? {}))
   .handler(async ({ data }) => {
-    const events = await loadCalendar();
-    if (!events) {
+    const calendar = await loadCalendar();
+    if (!calendar) {
       return { ok: false as const, instrument: data.instrument, items: [] as NewsItem[], error: "calendar_unavailable", retryAfterMs: NEWS_RETRY_COOLDOWN_MS };
     }
+    const events = calendar.events;
     const now = Date.now();
 
     const relevant = events
@@ -151,6 +154,6 @@ export const getNewsSignals = createServerFn({ method: "GET" })
       ok: true as const,
       instrument: data.instrument,
       items,
-      source: "ForexFactory Economic Calendar",
+      source: calendar.source,
     };
   });

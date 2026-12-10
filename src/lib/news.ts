@@ -162,17 +162,55 @@ export function newsReaction(e: NewsEvent, bars: Bar[], bias: NewsBias, digits: 
 }
 
 export function parseFeed(json: unknown): NewsEvent[] {
-  if (!Array.isArray(json)) return [];
-  return json.flatMap((r) => {
-    const t = Date.parse(String(r?.date ?? ""));
-    if (!Number.isFinite(t) || typeof r?.title !== "string") return [];
+  const record = (value: unknown): Record<string, unknown> | null =>
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  const root = record(json);
+  const rows = Array.isArray(json)
+    ? json
+    : Array.isArray(root?.["events"])
+      ? root["events"]
+      : Array.isArray(root?.["result"])
+        ? root["result"]
+        : [];
+
+  return rows.flatMap((row): NewsEvent[] => {
+    const event = record(row);
+    if (!event) return [];
+
+    const rawTitle = event["title"] ?? event["name"];
+    if (typeof rawTitle !== "string" || rawTitle.trim().length === 0) return [];
+
+    const rawTime = event["date"] ?? event["time"] ?? event["ts"];
+    const time = typeof rawTime === "number"
+      ? (Number.isFinite(rawTime) ? (rawTime < 1_000_000_000_000 ? rawTime * 1000 : rawTime) : NaN)
+      : typeof rawTime === "string"
+        ? Date.parse(rawTime)
+        : NaN;
+    if (!Number.isFinite(time)) return [];
+
+    const rawCurrency = event["currency"] ?? event["country"] ?? "";
+    const country = typeof rawCurrency === "string" ? rawCurrency.trim().toUpperCase() : "";
+    const rawImpact = event["impact"] ?? event["importance"] ?? "";
+    const impactText = typeof rawImpact === "string" ? rawImpact.trim().toLowerCase() : "";
+    const impact = typeof rawImpact === "number"
+      ? rawImpact < 0 ? "Low" : rawImpact === 0 ? "Medium" : "High"
+      : impactText.includes("high") ? "High"
+        : impactText.includes("medium") ? "Medium"
+          : impactText.includes("holiday") ? "Holiday"
+            : impactText.includes("low") ? "Low"
+              : impactText;
+    const asText = (value: unknown) =>
+      typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+
     return [{
-      title: r.title,
-      country: String(r.country ?? ""),
-      time: t,
-      impact: String(r.impact ?? ""),
-      forecast: String(r.forecast ?? ""),
-      previous: String(r.previous ?? "")
+      title: rawTitle.trim(),
+      country,
+      time,
+      impact,
+      forecast: asText(event["forecast"]),
+      previous: asText(event["previous"]),
     }];
   });
 }

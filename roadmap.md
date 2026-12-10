@@ -12,6 +12,7 @@
 
 ## News Signals recovery
 - [x] Align calendar retries with the provider cooldown, prevent rapid repeat requests, hide raw provider errors, and test the five-minute retry threshold
+- [x] Use a live trading-bot calendar feed before ForexFactory, normalize its response, and retain ForexFactory as backup
 
 ## Separate mentor and client portals
 - [x] Inspect current authentication, routes, database, strategy registry, client controls, and MT5 Bridge
